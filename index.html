@@ -230,6 +230,26 @@
 
     input[type="number"]:focus { border-color: #4f46e5; }
 
+    input[type="date"] {
+      width: 100%;
+      padding: 11px 14px;
+      border: 1.5px solid #e2e8f0;
+      border-radius: 8px;
+      font-family: inherit;
+      font-size: 1rem;
+      color: #1a202c;
+      background: #fff;
+      outline: none;
+      transition: border-color 0.2s;
+    }
+    input[type="date"]:focus { border-color: #4f46e5; }
+
+    .field-hint { font-size: 0.75rem; color: #a0aec0; margin-top: 4px; }
+    .field-hint button {
+      border: none; background: none; padding: 0;
+      color: #4f46e5; font: inherit; font-weight: 600; cursor: pointer;
+    }
+
     /* ── Toggle ── */
     .toggle-row {
       display: flex;
@@ -422,15 +442,21 @@
 
   <label class="toggle-row" for="use-today">
     <span class="toggle-text">
-      Arvesta tänase seisuga
-      <span class="toggle-hint">Jagab järelejäänud summa tänasest lõpuni jäänud päevadele</span>
+      Arvesta kuupäeva seisuga
+      <span class="toggle-hint">Jagab järelejäänud summa valitud kuupäevast lõpuni jäänud päevadele</span>
     </span>
     <input type="checkbox" id="use-today" />
     <span class="switch"></span>
   </label>
 
+  <div class="field hidden" id="asof-field">
+    <label for="asof">Seisu kuupäev</label>
+    <input type="date" id="asof" />
+    <div class="field-hint" id="asof-hint"></div>
+  </div>
+
   <div class="field hidden" id="spent-field">
-    <label for="spent">Tänaseks kulutatud</label>
+    <label for="spent">Kulutatud selle kuupäevani</label>
     <div class="input-wrap">
       <input type="number" id="spent" placeholder="nt 300" min="0" step="0.01" />
       <span>€</span>
@@ -449,7 +475,7 @@
         <span class="val" id="bd-remaining">–</span>
       </div>
       <div class="breakdown-row">
-        <span id="bd-days-label">Päevi järel (tänasest)</span>
+        <span id="bd-days-label">Päevi järel</span>
         <span class="val" id="bd-days">–</span>
       </div>
       <div class="breakdown-row">
@@ -478,6 +504,7 @@
   let rangeStart = null;
   let rangeEnd   = null;
   let selecting  = 'start'; // 'start' | 'end'
+  let asOf       = new Date(today); // reference date for "kuupäeva seisuga", defaults to today
 
   const MONTHS_ET = ['Jaanuar','Veebruar','Märts','Aprill','Mai','Juuni',
                      'Juuli','August','September','Oktoober','November','Detsember'];
@@ -560,7 +587,7 @@
     if (rangeStart && rangeEnd) {
       const totalDays = Math.round((rangeEnd - rangeStart) / 86400000) + 1;
       if (useToday()) {
-        badge.innerHTML = `Kokku <strong>${totalDays} päeva</strong> · tänasest jäänud <strong>${daysLeftFromToday()} päeva</strong>`;
+        badge.innerHTML = `Kokku <strong>${totalDays} päeva</strong> · ${asOfLabel()} jäänud <strong>${daysLeftFromToday()} päeva</strong>`;
       } else {
         badge.innerHTML = `Kokku <strong>${totalDays} päeva</strong>`;
       }
@@ -583,9 +610,9 @@
     return document.getElementById('use-today').checked;
   }
 
-  // Days left counting from today (or from period start if it is in the future)
+  // Days left counting from the as-of date (or from period start if it is later)
   function daysLeftFromToday() {
-    const from = today > rangeStart ? today : rangeStart;
+    const from = asOf > rangeStart ? asOf : rangeStart;
     return Math.max(0, Math.round((rangeEnd - from) / 86400000) + 1);
   }
 
@@ -650,7 +677,7 @@
     }
 
     document.getElementById('bd-remaining-label').textContent = withToday ? 'Järelejäänud eelarve' : 'Kogu eelarve';
-    document.getElementById('bd-days-label').textContent      = withToday ? 'Päevi järel (tänasest)' : 'Päevi perioodis';
+    document.getElementById('bd-days-label').textContent      = withToday ? `Päevi järel (${asOfLabel()})` : 'Päevi perioodis';
 
     document.getElementById('result-value').innerHTML = fmt(daily) + '<span>€/päev</span>';
     document.getElementById('bd-remaining').textContent  = fmt(remaining) + ' €';
@@ -660,11 +687,11 @@
     renderPacing(withToday, budget, spent, totalDays);
   }
 
-  // Pacing: actual spend vs. the evenly-spread spend expected by the end of today.
+  // Pacing: actual spend vs. the evenly-spread spend expected by the end of the as-of date.
   // 100% = exactly on plan, below = under plan (green), above = over plan (red).
   function renderPacing(withToday, budget, spent, totalDays) {
     const el = document.getElementById('pacing');
-    const daysElapsed = Math.min(totalDays, Math.round((today - rangeStart) / 86400000) + 1);
+    const daysElapsed = Math.min(totalDays, Math.round((asOf - rangeStart) / 86400000) + 1);
     if (!withToday || budget <= 0 || daysElapsed < 1) {
       el.classList.add('hidden');
       return;
@@ -679,10 +706,47 @@
       pct.toLocaleString('et-EE', { maximumFractionDigits: 0 }) + '%';
     const diff = Math.abs(spent - expected);
     document.getElementById('pacing-text').textContent =
-      `Plaani järgi tänaseks ${fmt(expected)} € (${daysElapsed}/${totalDays} päeva) · ` +
+      `Plaani järgi ${isSameDay(asOf, today) ? 'tänaseks' : fmtShort(asOf) + ' seisuga'} ${fmt(expected)} € (${daysElapsed}/${totalDays} päeva) · ` +
       (over ? `${fmt(diff)} € üle plaani` : `${fmt(diff)} € alla plaani`);
     document.getElementById('pacing-fill').style.width = Math.min(100, pct) + '%';
   }
+
+  // ── As-of date ──
+  function toInputValue(d) {
+    const pad = n => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  }
+
+  function fmtShort(d) {
+    const SHORT = ['jaan','veebr','märts','apr','mai','juuni','juuli','aug','sept','okt','nov','dets'];
+    return `${d.getDate()}. ${SHORT[d.getMonth()]}`;
+  }
+
+  // "tänasest" for today, otherwise "14. dets seisust"
+  function asOfLabel() {
+    return isSameDay(asOf, today) ? 'tänasest' : `${fmtShort(asOf)} seisust`;
+  }
+
+  function setAsOf(d) {
+    asOf = d;
+    document.getElementById('asof').value = toInputValue(d);
+    document.getElementById('asof-hint').innerHTML = isSameDay(d, today)
+      ? 'Vaikimisi tänane päev'
+      : '<button type="button" id="asof-reset">Tagasi tänasele päevale</button>';
+    const reset = document.getElementById('asof-reset');
+    if (reset) reset.addEventListener('click', () => { setAsOf(new Date(today)); updateDateDisplay(); autoCalculate(); });
+  }
+
+  document.getElementById('asof').addEventListener('change', e => {
+    const v = e.target.value;
+    if (!v) { setAsOf(new Date(today)); }
+    else {
+      const [y, m, d] = v.split('-').map(Number);
+      setAsOf(new Date(y, m - 1, d));
+    }
+    updateDateDisplay();
+    autoCalculate();
+  });
 
   function autoCalculate() {
     calculate(true);
@@ -699,11 +763,13 @@
 
   document.getElementById('use-today').addEventListener('change', e => {
     document.getElementById('spent-field').classList.toggle('hidden', !e.target.checked);
+    document.getElementById('asof-field').classList.toggle('hidden', !e.target.checked);
     updateDateDisplay();
     autoCalculate();
   });
 
   // ── Init ──
+  setAsOf(new Date(today));
   renderCalendar();
 </script>
 </body>
